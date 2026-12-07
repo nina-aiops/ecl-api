@@ -86,7 +86,17 @@ ecl.search(after='2024-07-01 00:00:00', before='2024-07-02 00:00:00')
 ecl.search(words='purity monitor', username='someone', tag='Important')
 ```
 
-Unpack content of `text`:
+Get parsed entries instead of XML:
+
+```python
+for entry in ecl.search_entries(category='Shift', after='1days'):
+    print(entry.id, entry.timestamp, entry.author, entry.text[:80])
+
+entry = ecl.fetch_entry(7252)   # with form fields and attachment links
+print(entry.fields, [a.filename for a in entry.attachments])
+```
+
+Or unpack the XML of `text` yourself:
 ```python
 import xml.etree.ElementTree as ET
 
@@ -98,10 +108,52 @@ for entry in entries:
 ```
 
 
+## MCP server
+
+`ecl-api` includes a read-only [MCP](https://modelcontextprotocol.io) server, so
+LLM clients can search and read the e-log. It needs Python 3.10 or newer:
+
+```console
+pip install "ecl-api[mcp]"
+```
+
+> **Data policy.** Whatever the server returns is sent to the LLM used by the
+> MCP client. Only connect it to clients whose model traffic is allowed to
+> receive e-log content (at Fermilab: through the Fermilab LiteLLM gateway).
+
+Tools:
+
+- `search_entries`: search by time range, category, author, tag, form, words or
+  substring; returns entries with plain text (cut to `max_text_chars`).
+- `get_entry`: one entry with its full text, form fields, tags and attachment
+  links (not the files).
+
+The server runs over stdio with the `ecl-mcp` command and reads its settings
+from the environment: `ECL_USER`, `ECL_PASSWORD` and optionally `ECL_URL`
+(default: SBND). A typical client configuration, with the credentials taken
+from your environment rather than written in the file:
+
+```json
+{
+  "mcpServers": {
+    "ecl": {
+      "command": "ecl-mcp",
+      "env": {
+        "ECL_USER": "${ECL_USER}",
+        "ECL_PASSWORD": "${ECL_PASSWORD}"
+      }
+    }
+  }
+}
+```
+
+There is no HTTP transport: serving the e-log over the network first needs
+Fermilab authentication in front of it.
+
 ## Development
 
 ```console
-pip install -e ".[test]"
+pip install -e ".[test,mcp]"
 pytest                          # offline tests, no network needed
 python examples/live_check.py   # live check; needs ECL_USER and ECL_PASSWORD set
 ```

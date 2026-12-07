@@ -37,7 +37,11 @@ Source = "https://github.com/marcodeltutto/ecl-api"
 path = "src/ecl_api/__about__.py"
 
 [project.optional-dependencies]
-test = ["pytest"]
+mcp = ["mcp>=2.3,<3; python_version >= '3.10'"]
+test = ["pytest", "anyio"]
+
+[project.scripts]
+ecl-mcp = "ecl_api.mcp_server:main"
 
 [tool.hatch.envs.types]
 extra-dependencies = [
