@@ -25,13 +25,17 @@ pip install ecl-api
 Start a connection with the ECL:
 
 ```python
+import os
 from ecl_api import ECL, ECLEntry
 
-password = "your_ecl_pwd"
 url = "your_ecl_link" # e.g. 'https://dbweb9.fnal.gov:8443/ECL/sbnd/E'
 
-ecl = ECL(url=url, user='sbndprm', password=password)
+# Keep the password out of your code, e.g. in an environment variable
+ecl = ECL(url=url, user=os.environ['ECL_USER'], password=os.environ['ECL_PASSWORD'])
 ```
+
+If `url` does not respond, the active server for the same logbook is found
+through the `dbweb0.fnal.gov` redirect. Failed requests raise `ecl_api.ECLError`.
 
 Post a generic entry:
 ```python
@@ -39,7 +43,7 @@ entry = ECLEntry(category='Purity Monitors', text='Example text', preformatted=T
 
 entry.add_image(name='Image Name', filename='/path/to/image.png')
 
-ecl.post(entry, do_post=False)
+ecl.post(entry, do_post=False)  # dry run: nothing is sent; use do_post=True to post
 ```
 
 Post a form:
@@ -74,6 +78,14 @@ Retrieve the last N entries in a certain category
 text = ecl.search(category='Shift', limit=3)
 ```
 
+Other search options (combine as needed; values are URL-encoded for you):
+
+```python
+ecl.search(after='2days')                                   # last 2 days, all categories
+ecl.search(after='2024-07-01 00:00:00', before='2024-07-02 00:00:00')
+ecl.search(words='purity monitor', username='someone', tag='Important')
+```
+
 Unpack content of `text`:
 ```python
 import xml.etree.ElementTree as ET
@@ -85,6 +97,16 @@ for entry in entries:
 	...
 ```
 
+
+## Development
+
+```console
+pip install -e ".[test]"
+pytest                          # offline tests, no network needed
+python examples/live_check.py   # live check; needs ECL_USER and ECL_PASSWORD set
+```
+
+The live check prints only pass/fail and entry counts, never entry content.
 
 ## License
 

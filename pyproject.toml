@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "ecl-api"
 dynamic = ["version"]
-description = ''
+description = "Python client for the Fermilab Electronic Collaboration Logbook (ECL) XML API"
 readme = "README.md"
 requires-python = ">=3.8"
 license = "MIT"
@@ -35,6 +35,9 @@ Source = "https://github.com/marcodeltutto/ecl-api"
 
 [tool.hatch.version]
 path = "src/ecl_api/__about__.py"
+
+[project.optional-dependencies]
+test = ["pytest"]
 
 [tool.hatch.envs.types]
 extra-dependencies = [
