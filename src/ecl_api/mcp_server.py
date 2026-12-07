@@ -1,5 +1,5 @@
 '''
-Read-only MCP server for the ECL.
+MCP server for the ECL. Read-only unless started with --allow-write.
 
 Data policy: e-log content returned by this server is sent to whichever
 LLM the MCP client uses. Only connect it to clients whose model traffic is
@@ -9,9 +9,11 @@ gateway).
 Configuration, from the environment:
     ECL_USER, ECL_PASSWORD  credentials (required)
     ECL_URL                 logbook URL (default: SBND)
+    ECL_MCP_ALLOW_WRITE=1   same as --allow-write
 
-Run with:  ecl-mcp   (stdio transport)
+Run with:  ecl-mcp [--allow-write]   (stdio transport)
 '''
+import argparse
 import os
 from functools import lru_cache
 from typing import Dict, List, Optional
@@ -23,6 +25,7 @@ from mcp.types import ToolAnnotations
 
 from .__about__ import __version__
 from .ecl import ECL, ECLError
+from .ecl_entry import ECLEntry
 from .models import Entry, html_to_text
 
 DEFAULT_URL = 'https://dbweb9.fnal.gov:8443/ECL/sbnd/E'
@@ -31,19 +34,13 @@ MAX_LIMIT = 100
 DATE_HELP = ('Dates: "<n>days", "<n>hours", "<n>minutes" (relative to now), '
              'or "YYYY-MM-DD HH:MM:SS".')
 
-mcp = MCPServer(
-    'ecl',
-    version=__version__,
-    instructions=(
-        'Read-only access to a Fermilab Electronic Collaboration Logbook (ECL), '
-        'the e-log used by detector operators and shifters. Use search_entries to '
-        'find entries by time, category, author, tag, form or text, then get_entry '
-        'for the full entry with its form fields and attachments. ' + DATE_HELP
-    ),
-)
+# Added at the end of every entry posted through this server
+POST_NOTE = '[Posted via ecl-mcp by an AI assistant]'
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                             idempotent_hint=True, open_world_hint=True)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                        idempotent_hint=False, open_world_hint=True)
 
 
 class EntrySummary(BaseModel):
@@ -66,6 +63,13 @@ class AttachmentInfo(BaseModel):
     filename: str
     caption: str
     url: str
+
+
+class PostResult(BaseModel):
+    '''The outcome of post_entry'''
+    posted: bool = Field(description='False for a dry run')
+    entry_xml: str = Field(description='The entry as sent, or as it would be sent')
+    response: str = Field('', description='The ECL server response, if posted')
 
 
 class EntryDetail(BaseModel):
@@ -111,7 +115,6 @@ def _summary(entry: Entry, max_text_chars: int) -> EntrySummary:
                         n_files=entry.n_files, n_images=entry.n_images)
 
 
-@mcp.tool(title='Search the e-log', annotations=READ_ONLY)
 def search_entries(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         after: str = '',
         before: str = '',
@@ -149,7 +152,6 @@ def search_entries(  # pylint: disable=too-many-arguments,too-many-positional-ar
     return [_summary(e, max_text_chars) for e in entries]
 
 
-@mcp.tool(title='Get an e-log entry', annotations=READ_ONLY)
 def get_entry(entry_id: int) -> EntryDetail:
     '''
     Get one e-log entry by ID, with its full text, form fields, tags and the
@@ -170,9 +172,78 @@ def get_entry(entry_id: int) -> EntryDetail:
                      for a in entry.attachments])
 
 
-def main():
+def post_entry(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        category: str,
+        text: str,
+        tags: Optional[List[str]] = None,
+        related_entry: Optional[int] = None,
+        preformatted: bool = True,
+        dry_run: bool = True) -> PostResult:
+    '''
+    Post a new entry to the e-log. Entries cannot be edited or deleted
+    afterwards, so first call with dry_run=true, show the result to the user,
+    and post with dry_run=false only after the user has approved it.
+
+    Args:
+        category: exact category name, e.g. "Shift"
+        text: the entry text
+        tags: tags to add to the entry
+        related_entry: ID of an entry this one follows up on
+        preformatted: true to show the text as-is, false if it is HTML
+        dry_run: if true (default), build the entry but do not post it
+    '''
+    if not category.strip() or not text.strip():
+        raise ToolError('category and text must not be empty.')
+    note = POST_NOTE if preformatted else f'<p><i>{POST_NOTE}</i></p>'
+    entry = ECLEntry(category=category, tags=tuple(tags or ()),
+                     text=f'{text.rstrip()}\n\n{note}', preformatted=preformatted,
+                     related_entry=related_entry)
+    if dry_run:
+        return PostResult(posted=False, entry_xml=entry.show(pretty=True))
+    client = get_client()
+    try:
+        response = client.post(entry, do_post=True)
+    except ECLError as e:
+        raise ToolError(str(e)) from e
+    return PostResult(posted=True, entry_xml=entry.show(pretty=True),
+                      response=(response or '')[:2000])
+
+
+def build_server(allow_write=False):
+    '''
+    Creates the MCP server. post_entry is only added if allow_write is True;
+    otherwise clients do not see it at all.
+    '''
+    access = 'Read and write' if allow_write else 'Read-only'
+    server = MCPServer(
+        'ecl',
+        version=__version__,
+        instructions=(
+            f'{access} access to a Fermilab Electronic Collaboration Logbook (ECL), '
+            'the e-log used by detector operators and shifters. Use search_entries to '
+            'find entries by time, category, author, tag, form or text, then get_entry '
+            'for the full entry with its form fields and attachments. ' + DATE_HELP
+        ),
+    )
+    server.add_tool(search_entries, title='Search the e-log', annotations=READ_ONLY)
+    server.add_tool(get_entry, title='Get an e-log entry', annotations=READ_ONLY)
+    if allow_write:
+        server.add_tool(post_entry, title='Post an e-log entry', annotations=WRITE)
+    return server
+
+
+# Read-only server, e.g. for `mcp dev` and tests
+mcp = build_server()
+
+
+def main(argv=None):
     '''Entry point of the ecl-mcp command; serves over stdio'''
-    mcp.run()
+    parser = argparse.ArgumentParser(description='MCP server for the Fermilab ECL e-log.')
+    parser.add_argument('--allow-write', action='store_true',
+                        help='add the post_entry tool (also enabled by ECL_MCP_ALLOW_WRITE=1)')
+    args = parser.parse_args(argv)
+    allow_write = args.allow_write or os.environ.get('ECL_MCP_ALLOW_WRITE') == '1'
+    build_server(allow_write=allow_write).run()
 
 
 if __name__ == '__main__':

@@ -103,3 +103,63 @@ def test_missing_credentials(monkeypatch):
     mcp_server.get_client.cache_clear()
     with pytest.raises(mcp_server.ToolError, match='ECL_USER'):
         mcp_server.get_client()
+
+
+class FakeWriteECL(FakeECL):
+    '''Records posted entries'''
+
+    def __init__(self):
+        super().__init__()
+        self.posted = []
+
+    def post(self, entry, do_post=False):
+        '''Fake post'''
+        self.posted.append((entry.show(), do_post))
+        return '<ok/>'
+
+
+@pytest.mark.anyio
+async def test_write_tool_hidden_by_default():
+    '''Without --allow-write, post_entry does not exist'''
+    async with Client(mcp_server.build_server()) as client:
+        names = [t.name for t in (await client.list_tools()).tools]
+        result = await client.call_tool('post_entry', {'category': 'Shift', 'text': 'x'})
+    assert 'post_entry' not in names
+    assert result.is_error
+
+
+@pytest.mark.anyio
+async def test_post_dry_run_then_post(monkeypatch):
+    '''Dry run by default; posting adds the AI note'''
+    fake = FakeWriteECL()
+    monkeypatch.setattr(mcp_server, 'get_client', lambda: fake)
+    server = mcp_server.build_server(allow_write=True)
+    args = {'category': 'Shift', 'text': 'Beam is back', 'tags': ['Beam']}
+    async with Client(server, raise_exceptions=True) as client:
+        tool = {t.name: t for t in (await client.list_tools()).tools}['post_entry']
+        dry = (await client.call_tool('post_entry', args)).structured_content
+        assert not fake.posted
+        real = (await client.call_tool('post_entry', {**args, 'dry_run': False})).structured_content
+    assert tool.annotations.read_only_hint is False
+    assert dry['posted'] is False and 'Beam is back' in dry['entry_xml']
+    assert real['posted'] is True and real['response'] == '<ok/>'
+    xml, do_post = fake.posted[0]
+    assert do_post is True
+    assert mcp_server.POST_NOTE in xml and 'name="Beam"' in xml
+
+
+def test_main_flag(monkeypatch):
+    '''--allow-write or ECL_MCP_ALLOW_WRITE=1 enable writing'''
+    seen = []
+
+    def fake_build(allow_write=False):
+        seen.append(allow_write)
+        return type('S', (), {'run': lambda self: None})()
+
+    monkeypatch.setattr(mcp_server, 'build_server', fake_build)
+    monkeypatch.delenv('ECL_MCP_ALLOW_WRITE', raising=False)
+    mcp_server.main([])
+    mcp_server.main(['--allow-write'])
+    monkeypatch.setenv('ECL_MCP_ALLOW_WRITE', '1')
+    mcp_server.main([])
+    assert seen == [False, True, True]
