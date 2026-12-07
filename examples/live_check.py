@@ -51,10 +51,17 @@ def main():
                   + ' entries')
 
     def first_entry():
-        root = ET.fromstring(ecl.search(limit=1))
-        entry_id = root.find('./entry').attrib['id']
-        return f'{count_entries(ecl.get_entry(entry_id))} entry'
+        entry_id = ecl.search_entries(limit=1)[0].id
+        entry = ecl.fetch_entry(entry_id)
+        return (f'id parsed: {entry.id is not None}, time parsed: {entry.time is not None}, '
+                f'{len(entry.fields)} fields, {len(entry.attachments)} attachments')
     check('get entry', first_entry)
+
+    def parsed_search():
+        entries = ecl.search_entries(after='7days', limit=20)
+        return (f'{len(entries)} entries, {sum(e.time is not None for e in entries)} with time '
+                f'parsed, {sum(bool(e.text) for e in entries)} with text')
+    check('parsed search', parsed_search)
 
 
 if __name__ == '__main__':

@@ -4,9 +4,12 @@ Contains code to talk to the ECL API
 import uuid
 import hashlib
 import logging
+import xml.etree.ElementTree as ET
 from urllib.parse import urlparse, urlencode
 
 import requests
+
+from .models import parse_entry, parse_search
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +233,38 @@ class ECL:
         '''
 
         return self._get('xml_get', {'e': entry_id})
+
+    def search_entries(self, **kwargs):
+        '''
+        Like search(), but returns parsed entries.
+
+        Returns:
+            list of Entry
+
+        Raises:
+            ECLError: if the request fails or the response cannot be parsed
+        '''
+        text = self.search(**kwargs)
+        try:
+            return parse_search(text)
+        except ET.ParseError as e:
+            raise ECLError(f'Cannot parse the search response: {e}') from e
+
+    def fetch_entry(self, entry_id):
+        '''
+        Like get_entry(), but returns a parsed entry.
+
+        Returns:
+            Entry
+
+        Raises:
+            ECLError: if the request fails or the response cannot be parsed
+        '''
+        text = self.get_entry(entry_id)
+        try:
+            return parse_entry(text, entry_id=entry_id)
+        except (ET.ParseError, ValueError) as e:
+            raise ECLError(f'Cannot parse entry {entry_id}: {e}') from e
 
     def post(self, entry, do_post=False):
         '''
