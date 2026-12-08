@@ -6,8 +6,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
     - uses: actions/checkout@v4
     - name: Set up Python ${{ matrix.python-version }}
@@ -22,5 +23,4 @@ jobs:
     - name: Run tests
       run: pytest -q tests
     - name: Analysing the code with pylint
-      if: matrix.python-version != '3.9'
       run: pylint src tests examples
