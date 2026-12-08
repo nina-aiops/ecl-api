@@ -25,13 +25,17 @@ pip install ecl-api
 Start a connection with the ECL:
 
 ```python
+import os
 from ecl_api import ECL, ECLEntry
 
-password = "your_ecl_pwd"
 url = "your_ecl_link" # e.g. 'https://dbweb9.fnal.gov:8443/ECL/sbnd/E'
 
-ecl = ECL(url=url, user='sbndprm', password=password)
+# Keep the password out of your code, e.g. in an environment variable
+ecl = ECL(url=url, user=os.environ['ECL_USER'], password=os.environ['ECL_PASSWORD'])
 ```
+
+If `url` does not respond, the active server for the same logbook is found
+through the `dbweb0.fnal.gov` redirect. Failed requests raise `ecl_api.ECLError`.
 
 Post a generic entry:
 ```python
@@ -39,7 +43,7 @@ entry = ECLEntry(category='Purity Monitors', text='Example text', preformatted=T
 
 entry.add_image(name='Image Name', filename='/path/to/image.png')
 
-ecl.post(entry, do_post=False)
+ecl.post(entry, do_post=False)  # dry run: nothing is sent; use do_post=True to post
 ```
 
 Post a form:
@@ -74,7 +78,25 @@ Retrieve the last N entries in a certain category
 text = ecl.search(category='Shift', limit=3)
 ```
 
-Unpack content of `text`:
+Other search options (combine as needed; values are URL-encoded for you):
+
+```python
+ecl.search(after='2days')                                   # last 2 days, all categories
+ecl.search(after='2024-07-01 00:00:00', before='2024-07-02 00:00:00')
+ecl.search(words='purity monitor', username='someone', tag='Important')
+```
+
+Get parsed entries instead of XML:
+
+```python
+for entry in ecl.search_entries(category='Shift', after='1days'):
+    print(entry.id, entry.timestamp, entry.author, entry.text[:80])
+
+entry = ecl.fetch_entry(7252)   # with form fields and attachment links
+print(entry.fields, [a.filename for a in entry.attachments])
+```
+
+Or unpack the XML of `text` yourself:
 ```python
 import xml.etree.ElementTree as ET
 
@@ -85,6 +107,69 @@ for entry in entries:
 	...
 ```
 
+
+## MCP server
+
+`ecl-api` includes an [MCP](https://modelcontextprotocol.io) server, so LLM
+clients can search and read the e-log. It is read-only unless writing is
+explicitly enabled. It needs Python 3.10 or newer:
+
+```console
+pip install "ecl-api[mcp]"
+```
+
+> **Data policy.** Whatever the server returns is sent to the LLM used by the
+> MCP client. Only connect it to clients whose model traffic is allowed to
+> receive e-log content (at Fermilab: through the Fermilab LiteLLM gateway).
+
+Tools:
+
+- `search_entries`: search by time range, category, author, tag, form, words or
+  substring; returns entries with plain text (cut to `max_text_chars`).
+- `get_entry`: one entry with its full text, form fields, tags and attachment
+  links (not the files).
+- `post_entry` (only with `--allow-write`): post a text entry with a category,
+  tags and an optional related entry. It is a dry run unless called with
+  `dry_run=false`, and every posted entry ends with
+  `[Posted via ecl-mcp by an AI assistant]`. Entries are posted as `ECL_USER`.
+  Attachments and forms are not supported.
+
+Writing is off by default: the `post_entry` tool does not exist unless the
+server is started with `ecl-mcp --allow-write` (or `ECL_MCP_ALLOW_WRITE=1`).
+Posted entries cannot be edited or deleted, so keep your client set to ask
+before each tool call.
+
+The server runs over stdio with the `ecl-mcp` command and reads its settings
+from the environment: `ECL_USER`, `ECL_PASSWORD` and optionally `ECL_URL`
+(default: SBND). A typical client configuration, with the credentials taken
+from your environment rather than written in the file:
+
+```json
+{
+  "mcpServers": {
+    "ecl": {
+      "command": "ecl-mcp",
+      "env": {
+        "ECL_USER": "${ECL_USER}",
+        "ECL_PASSWORD": "${ECL_PASSWORD}"
+      }
+    }
+  }
+}
+```
+
+There is no HTTP transport: serving the e-log over the network first needs
+Fermilab authentication in front of it.
+
+## Development
+
+```console
+pip install -e ".[test,mcp]"
+pytest                          # offline tests, no network needed
+python examples/live_check.py   # live check; needs ECL_USER and ECL_PASSWORD set
+```
+
+The live check prints only pass/fail and entry counts, never entry content.
 
 ## License
 

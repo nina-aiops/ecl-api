@@ -6,5 +6,6 @@
 Imports all packages for the ecl-api
 '''
 
-from .ecl import ECL
+from .ecl import ECL, ECLError
 from .ecl_entry import ECLEntry
+from .models import Attachment, Entry, html_to_text, parse_entry, parse_search
