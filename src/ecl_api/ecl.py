@@ -66,6 +66,17 @@ class ECL:
         '''
         return self._url
 
+    def entry_url(self, entry_id):
+        '''
+        A link to view an entry in the browser. It goes through dbweb0, which
+        redirects to the active server, so it keeps working when the server
+        changes.
+
+        Args:
+            entry_id (int): the ID of the entry
+        '''
+        return f'{REDIRECT_HOST}{urlparse(self._url).path}/show?e={int(entry_id)}'
+
     @staticmethod
     def check_server(base_url, timeout=5):
         """

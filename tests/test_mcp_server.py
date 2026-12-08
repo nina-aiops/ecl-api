@@ -31,6 +31,11 @@ class FakeECL:
         '''Fake get'''
         return parse_entry(GET_XML, entry_id=entry_id)
 
+    @staticmethod
+    def entry_url(entry_id):
+        '''Fake link'''
+        return f'https://ecl.example/show?e={entry_id}'
+
 
 @pytest.fixture(name='anyio_backend')
 def fixture_anyio_backend():
@@ -67,6 +72,7 @@ async def test_search(fake):
     assert fake.kwargs['form_name'] == 'Run start'
     assert fake.kwargs['after'] == '2days'
     assert entries[0]['id'] == 101
+    assert entries[0]['url'] == 'https://ecl.example/show?e=101'
     assert entries[0]['text'] == 'Beam'
     assert entries[0]['truncated'] is True
     assert entries[0]['time_iso'] == '2024-07-23T19:39:58'
@@ -80,6 +86,7 @@ async def test_get_entry(fake):  # pylint: disable=unused-argument
         result = await client.call_tool('get_entry', {'entry_id': 101})
     entry = result.structured_content
     assert entry['id'] == 101
+    assert entry['url'] == 'https://ecl.example/show?e=101'
     assert entry['text'] == 'All good'
     assert entry['fields'] == {'Run number': '12345'}
     assert [a['filename'] for a in entry['attachments']] == ['plot.png', 'log.txt']

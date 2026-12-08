@@ -46,6 +46,7 @@ WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False,
 class EntrySummary(BaseModel):
     '''An entry as returned by a search'''
     id: Optional[int]
+    url: Optional[str] = Field(None, description='Link to the entry in the browser; cite it')
     timestamp: str = Field(description='As given by the ECL')
     time_iso: Optional[str] = Field(None, description='ISO 8601, if the timestamp was parsed')
     author: str
@@ -75,6 +76,7 @@ class PostResult(BaseModel):
 class EntryDetail(BaseModel):
     '''A full entry'''
     id: Optional[int]
+    url: Optional[str] = Field(None, description='Link to the entry in the browser; cite it')
     timestamp: str
     time_iso: Optional[str] = None
     author: str
@@ -104,12 +106,17 @@ def _iso(entry):
     return time.isoformat() if time else None
 
 
-def _summary(entry: Entry, max_text_chars: int) -> EntrySummary:
+def _url(client, entry):
+    return client.entry_url(entry.id) if entry.id is not None else None
+
+
+def _summary(client, entry: Entry, max_text_chars: int) -> EntrySummary:
     text = entry.text
     truncated = 0 < max_text_chars < len(text)
     if truncated:
         text = text[:max_text_chars]
-    return EntrySummary(id=entry.id, timestamp=entry.timestamp, time_iso=_iso(entry),
+    return EntrySummary(id=entry.id, url=_url(client, entry),
+                        timestamp=entry.timestamp, time_iso=_iso(entry),
                         author=entry.author, category=entry.category, form=entry.form,
                         text=text, truncated=truncated,
                         n_files=entry.n_files, n_images=entry.n_images)
@@ -143,13 +150,14 @@ def search_entries(  # pylint: disable=too-many-arguments,too-many-positional-ar
     '''
     if not 1 <= limit <= MAX_LIMIT:
         raise ToolError(f'limit must be between 1 and {MAX_LIMIT}.')
+    client = get_client()
     try:
-        entries = get_client().search_entries(
+        entries = client.search_entries(
             after=after, before=before, category=category, username=author, tag=tag,
             form_name=form, words=words, substring=substring, limit=limit)
     except ECLError as e:
         raise ToolError(str(e)) from e
-    return [_summary(e, max_text_chars) for e in entries]
+    return [_summary(client, e, max_text_chars) for e in entries]
 
 
 def get_entry(entry_id: int) -> EntryDetail:
@@ -157,14 +165,15 @@ def get_entry(entry_id: int) -> EntryDetail:
     Get one e-log entry by ID, with its full text, form fields, tags and the
     list of attachments (names, captions and links, not the files).
     '''
+    client = get_client()
     try:
-        entry = get_client().fetch_entry(entry_id)
+        entry = client.fetch_entry(entry_id)
     except ECLError as e:
         raise ToolError(str(e)) from e
     fields = {name: html_to_text(value) for name, value in entry.fields.items()
               if name != 'text' and value.strip()}
     return EntryDetail(
-        id=entry.id, timestamp=entry.timestamp, time_iso=_iso(entry),
+        id=entry.id, url=_url(client, entry), timestamp=entry.timestamp, time_iso=_iso(entry),
         author=entry.author, category=entry.category, form=entry.form,
         text=entry.text, fields=fields, tags=entry.tags,
         attachments=[AttachmentInfo(type=a.type, filename=a.filename,
@@ -222,7 +231,8 @@ def build_server(allow_write=False):
             f'{access} access to a Fermilab Electronic Collaboration Logbook (ECL), '
             'the e-log used by detector operators and shifters. Use search_entries to '
             'find entries by time, category, author, tag, form or text, then get_entry '
-            'for the full entry with its form fields and attachments. ' + DATE_HELP
+            'for the full entry with its form fields and attachments. When you use an '
+            'entry, cite it with its url so the user can check it. ' + DATE_HELP
         ),
     )
     server.add_tool(search_entries, title='Search the e-log', annotations=READ_ONLY)

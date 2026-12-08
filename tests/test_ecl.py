@@ -165,3 +165,9 @@ def test_no_server_raises(monkeypatch):
     monkeypatch.setattr(ecl_module.requests, 'get', fake_get)
     with pytest.raises(ECLError):
         ECL(url='https://down.example/ECL/sbnd/E', user='me', password='secret')
+
+
+def test_entry_url_goes_through_redirect_host(calls):
+    '''Links use dbweb0 and the logbook path, not the current server'''
+    ecl = make_ecl(calls)
+    assert ecl.entry_url(44916) == 'https://dbweb0.fnal.gov/ECL/test/E/show?e=44916'
