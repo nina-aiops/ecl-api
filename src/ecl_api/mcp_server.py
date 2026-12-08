@@ -10,8 +10,14 @@ Configuration, from the environment:
     ECL_USER, ECL_PASSWORD  credentials (required)
     ECL_URL                 logbook URL (default: SBND)
     ECL_MCP_ALLOW_WRITE=1   same as --allow-write
+    ECL_MCP_ALLOWED_HOSTS   same as --allowed-hosts (HTTP only)
 
-Run with:  ecl-mcp [--allow-write]   (stdio transport)
+Run with:
+    ecl-mcp [--allow-write]                    stdio, for a local client
+    ecl-mcp --http [--host H] [--port P]       streamable HTTP at /mcp, e.g. in a pod
+
+The HTTP mode has no authentication: only run it where the network limits
+who can reach it (e.g. a Kubernetes Service with a NetworkPolicy).
 '''
 import argparse
 import os
@@ -19,8 +25,11 @@ from functools import lru_cache
 from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from .__about__ import __version__
@@ -239,6 +248,12 @@ def build_server(allow_write=False):
     server.add_tool(get_entry, title='Get an e-log entry', annotations=READ_ONLY)
     if allow_write:
         server.add_tool(post_entry, title='Post an e-log entry', annotations=WRITE)
+
+    @server.custom_route('/health', methods=['GET'], include_in_schema=False)
+    async def health(_request: Request) -> JSONResponse:  # pylint: disable=unused-variable
+        '''Liveness check for HTTP mode; does not contact the ECL'''
+        return JSONResponse({'status': 'ok'})
+
     return server
 
 
@@ -247,14 +262,32 @@ mcp = build_server()
 
 
 def main(argv=None):
-    '''Entry point of the ecl-mcp command; serves over stdio'''
+    '''Entry point of the ecl-mcp command'''
     parser = argparse.ArgumentParser(description='MCP server for the Fermilab ECL e-log.')
     parser.add_argument('--allow-write', action='store_true',
                         help='add the post_entry tool (also enabled by ECL_MCP_ALLOW_WRITE=1)')
+    parser.add_argument('--http', action='store_true',
+                        help='serve streamable HTTP at /mcp instead of stdio (no authentication)')
+    parser.add_argument('--host', default='127.0.0.1', help='HTTP bind address')
+    parser.add_argument('--port', type=int, default=8000, help='HTTP port')
+    parser.add_argument('--allowed-hosts', default=os.environ.get('ECL_MCP_ALLOWED_HOSTS', ''),
+                        help='comma-separated Host headers to accept in HTTP mode, '
+                             'e.g. "ecl-mcp:*,localhost:*" (default: localhost only)')
     args = parser.parse_args(argv)
     allow_write = args.allow_write or os.environ.get('ECL_MCP_ALLOW_WRITE') == '1'
-    build_server(allow_write=allow_write).run()
+    server = build_server(allow_write=allow_write)
 
+    if not args.http:
+        server.run()
+        return
+
+    hosts = [h.strip() for h in args.allowed_hosts.split(',') if h.strip()]
+    hosts = hosts or ['localhost:*', '127.0.0.1:*']
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                         allowed_hosts=hosts, allowed_origins=[])
+    # Stateless JSON: each request stands alone, so pods can restart freely
+    server.run(transport='streamable-http', host=args.host, port=args.port,
+               stateless_http=True, json_response=True, transport_security=security)
 
 if __name__ == '__main__':
     main()

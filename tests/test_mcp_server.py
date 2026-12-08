@@ -161,7 +161,7 @@ def test_main_flag(monkeypatch):
 
     def fake_build(allow_write=False):
         seen.append(allow_write)
-        return type('S', (), {'run': lambda self: None})()
+        return type('S', (), {'run': lambda self, **kwargs: None})()
 
     monkeypatch.setattr(mcp_server, 'build_server', fake_build)
     monkeypatch.delenv('ECL_MCP_ALLOW_WRITE', raising=False)
@@ -170,3 +170,25 @@ def test_main_flag(monkeypatch):
     monkeypatch.setenv('ECL_MCP_ALLOW_WRITE', '1')
     mcp_server.main([])
     assert seen == [False, True, True]
+
+
+def test_main_http_options(monkeypatch):
+    '''--http serves stateless streamable HTTP with the allowed hosts'''
+    runs = []
+
+    class FakeServer:  # pylint: disable=too-few-public-methods
+        '''Records run() arguments'''
+        def run(self, **kwargs):
+            '''Fake run'''
+            runs.append(kwargs)
+
+    monkeypatch.setattr(mcp_server, 'build_server', lambda allow_write=False: FakeServer())
+    monkeypatch.delenv('ECL_MCP_ALLOWED_HOSTS', raising=False)
+    mcp_server.main(['--http', '--host', '0.0.0.0', '--port', '9000',
+                     '--allowed-hosts', 'ecl-mcp:*, localhost:*'])
+    mcp_server.main([])
+    http, stdio = runs[0], runs[1]
+    assert http['transport'] == 'streamable-http'
+    assert (http['host'], http['port'], http['stateless_http']) == ('0.0.0.0', 9000, True)
+    assert http['transport_security'].allowed_hosts == ['ecl-mcp:*', 'localhost:*']
+    assert stdio == {}
