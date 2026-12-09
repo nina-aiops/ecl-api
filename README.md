@@ -158,8 +158,14 @@ from your environment rather than written in the file:
 }
 ```
 
-There is no HTTP transport: serving the e-log over the network first needs
-Fermilab authentication in front of it.
+### HTTP mode (containers)
+
+`ecl-mcp --http --host 0.0.0.0 --port 8000` serves streamable HTTP at `/mcp`
+and a health check at `/health`, as the `Dockerfile` does. Requests are
+accepted only for the Host headers in `--allowed-hosts` (or
+`ECL_MCP_ALLOWED_HOSTS`; default: localhost). **HTTP mode has no
+authentication:** only run it where the network limits who can reach it,
+e.g. a Kubernetes Service with a NetworkPolicy and no public route.
 
 ## Development
 
