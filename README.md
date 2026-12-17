@@ -128,6 +128,14 @@ Tools:
   substring; returns entries with plain text (cut to `max_text_chars`).
 - `get_entry`: one entry with its full text, form fields, tags and attachment
   links (not the files).
+- `current_shift_from_checklist`: who is on shift, from the newest
+  "Start of Shift Checklist" entry in the Shift category: shifter, shift type,
+  Run Coordinators and the on-call table (name, institution, role, area and
+  on-call period of each expert or control-room shifter). The ECL shift
+  schedule ("Who's on shift now") is only in the web interface, which the XML
+  API cannot reach, so this is a snapshot from when the checklist was posted
+  and does not show later changes. Phone numbers are not returned. Form and
+  field names are SBND's; see `ecl_api.shift.ChecklistLayout`.
 - `post_entry` (only with `--allow-write`): post a text entry with a category,
   tags and an optional related entry. It is a dry run unless called with
   `dry_run=false`, and every posted entry ends with

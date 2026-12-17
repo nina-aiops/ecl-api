@@ -36,6 +36,7 @@ from .__about__ import __version__
 from .ecl import ECL, ECLError
 from .ecl_entry import ECLEntry
 from .models import Entry, html_to_text
+from .shift import latest_checklist
 
 DEFAULT_URL = 'https://dbweb9.fnal.gov:8443/ECL/sbnd/E'
 MAX_LIMIT = 100
@@ -190,6 +191,72 @@ def get_entry(entry_id: int) -> EntryDetail:
                      for a in entry.attachments])
 
 
+class OnCallInfo(BaseModel):
+    '''One row of the on-call table; phone numbers are not returned'''
+    name: str
+    institution: str
+    role: str = Field(description='e.g. "Expert 1", "Expert 2", "Weekday Swing"')
+    area: str = Field(description='System, e.g. "Slow Controls", or "Control Room" for shifters')
+    start: str = Field(description='Start of the on-call period, as written in the checklist')
+    end: str = Field(description='End of the on-call period, as written in the checklist')
+    complete: bool = Field(True, description='False if the row was cut or not parsed fully')
+
+
+class ShiftFromChecklist(BaseModel):
+    '''Shift information copied from the newest start-of-shift checklist'''
+    entry_id: Optional[int]
+    url: Optional[str] = Field(None, description='Link to the checklist entry; cite it')
+    posted: str = Field(description='When the checklist was posted (ECL time, US Central)')
+    time_iso: Optional[str] = None
+    author: str = Field(description='ECL username that posted the checklist')
+    form: str
+    shifter: str
+    shift_type: str
+    shifter_on_site: str = Field(description='Answer to the "Shifter location" question')
+    remote_location: str
+    shadow_shifter: str
+    run_coordinators: List[str]
+    on_call: List[OnCallInfo]
+    note: str = Field(description='Limits of this information; tell the user')
+
+
+SHIFT_NOTE = ('Taken from the start-of-shift checklist posted at the time above, not from '
+              'the ECL shift schedule: it may be hours old and does not show changes made '
+              'after it was posted. Phone numbers are not returned; see the entry or the '
+              'ECL "Who\'s on shift now" page.')
+
+
+def current_shift_from_checklist(lookback: str = '2days') -> ShiftFromChecklist:
+    '''
+    Who is on shift, according to the newest "Start of Shift Checklist"
+    e-log entry: the shifter, shift type, Run Coordinators and the on-call
+    table (experts per system, and control-room shifters, with their on-call
+    periods). The checklist is posted at the start of each shift, so this is
+    a snapshot from that moment; check the posted time.
+
+    Args:
+        lookback: how far back to look for a checklist, e.g. "2days"
+    '''
+    client = get_client()
+    try:
+        info = latest_checklist(client, after=lookback)
+    except ECLError as e:
+        raise ToolError(str(e)) from e
+    if info is None:
+        raise ToolError(f'No start-of-shift checklist found in the last {lookback}.')
+    entry = info.entry
+    return ShiftFromChecklist(
+        entry_id=entry.id, url=_url(client, entry), posted=entry.timestamp,
+        time_iso=_iso(entry), author=entry.author, form=entry.form,
+        shifter=info.shifter, shift_type=info.shift_type, shifter_on_site=info.on_site,
+        remote_location=info.remote_location, shadow_shifter=info.shadow,
+        run_coordinators=info.run_coordinators,
+        on_call=[OnCallInfo(name=r.name, institution=r.institution, role=r.role, area=r.area,
+                            start=r.start, end=r.end, complete=r.complete)
+                 for r in info.on_call],
+        note=SHIFT_NOTE)
+
+
 def post_entry(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         category: str,
         text: str,
@@ -240,12 +307,15 @@ def build_server(allow_write=False):
             f'{access} access to a Fermilab Electronic Collaboration Logbook (ECL), '
             'the e-log used by detector operators and shifters. Use search_entries to '
             'find entries by time, category, author, tag, form or text, then get_entry '
-            'for the full entry with its form fields and attachments. When you use an '
+            'for the full entry with its form fields and attachments. For who is on '
+            'shift and the on-call experts, use current_shift_from_checklist. When you use an '
             'entry, cite it with its url so the user can check it. ' + DATE_HELP
         ),
     )
     server.add_tool(search_entries, title='Search the e-log', annotations=READ_ONLY)
     server.add_tool(get_entry, title='Get an e-log entry', annotations=READ_ONLY)
+    server.add_tool(current_shift_from_checklist, title='Who is on shift (from the checklist)',
+                    annotations=READ_ONLY)
     if allow_write:
         server.add_tool(post_entry, title='Post an e-log entry', annotations=WRITE)
 
