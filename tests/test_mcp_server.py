@@ -11,6 +11,7 @@ from mcp import Client
 from ecl_api import ECLError, parse_entry, parse_search
 from ecl_api import mcp_server
 from tests.test_models import GET_XML, SEARCH_XML
+from tests.test_shift import FakeECL as ShiftFakeECL
 
 
 class FakeECL:
@@ -56,7 +57,8 @@ async def test_tools_are_read_only():
     '''Only read-only tools are exposed'''
     async with Client(mcp_server.mcp) as client:
         tools = (await client.list_tools()).tools
-    assert sorted(t.name for t in tools) == ['get_entry', 'search_entries']
+    assert sorted(t.name for t in tools) == ['current_shift_from_checklist', 'get_entry',
+                                             'search_entries']
     assert all(t.annotations.read_only_hint for t in tools)
 
 
@@ -123,6 +125,40 @@ class FakeWriteECL(FakeECL):
         '''Fake post'''
         self.posted.append((entry.show(), do_post))
         return '<ok/>'
+
+
+@pytest.mark.anyio
+async def test_current_shift_from_checklist(monkeypatch):
+    '''The newest checklist is returned, without phone numbers'''
+    fake = ShiftFakeECL()
+    monkeypatch.setattr(mcp_server, 'get_client', lambda: fake)
+    async with Client(mcp_server.mcp, raise_exceptions=True) as client:
+        result = await client.call_tool('current_shift_from_checklist', {'lookback': '1days'})
+    assert not result.is_error
+    shift = result.structured_content
+    assert fake.search_kwargs['after'] == '1days'
+    assert shift['entry_id'] == 302
+    assert shift['url'] == 'https://ecl.example/show?e=302'
+    assert shift['posted'] == '01/06/2026 07:50:00'
+    assert shift['shifter'] == 'Ada Lovelace'
+    assert shift['run_coordinators'] == ['Alan Turing', 'Grace Hopper']
+    assert shift['on_call'][0] == {
+        'name': 'Ada Lovelace', 'institution': 'LAB A', 'role': 'Expert 1',
+        'area': 'Slow Controls', 'start': '2026-01-05 00:00:00',
+        'end': '2026-01-11 23:59:00', 'complete': True}
+    assert shift['on_call'][2]['complete'] is False
+    assert '555' not in str(shift)
+
+
+@pytest.mark.anyio
+async def test_current_shift_none_found(monkeypatch):
+    '''A clear error when no checklist was posted'''
+    monkeypatch.setattr(mcp_server, 'get_client',
+                        lambda: ShiftFakeECL(search_xml='<entry_list ids_only="no"/>'))
+    async with Client(mcp_server.mcp) as client:
+        result = await client.call_tool('current_shift_from_checklist', {})
+    assert result.is_error
+    assert 'No start-of-shift checklist' in result.content[0].text
 
 
 @pytest.mark.anyio
